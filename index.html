@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>旋转粒子宇宙 - Rotating Particle Universe</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            overflow: hidden;
+            background: #000;
+            font-family: 'Segoe UI', sans-serif;
+        }
+
+        canvas {
+            display: block;
+            position: fixed;
+            top: 0;
+            left: 0;
+        }
+
+        .title {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: rgba(255, 255, 255, 0.9);
+            font-size: 3rem;
+            font-weight: 300;
+            letter-spacing: 0.5em;
+            text-transform: uppercase;
+            pointer-events: none;
+            text-shadow: 0 0 20px rgba(100, 150, 255, 0.5);
+            animation: fadeIn 3s ease-out;
+            z-index: 10;
+        }
+
+        .subtitle {
+            position: fixed;
+            top: calc(50% + 60px);
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.4);
+            font-size: 0.9rem;
+            letter-spacing: 0.3em;
+            pointer-events: none;
+            animation: fadeIn 3s ease-out 1s both;
+            z-index: 10;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translate(-50%, -50%) translateY(20px); }
+            to { opacity: 1; transform: translate(-50%, -50%) translateY(0); }
+        }
+
+        .info {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.3);
+            font-size: 0.75rem;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="cosmos"></canvas>
+    <div class="title">COSMOS</div>
+    <div class="subtitle">粒子宇宙 · Particle Universe</div>
+    <div class="info">拖动旋转 · 滚轮缩放 · Drag to rotate · Scroll to zoom</div>
+
+    <script>
+        const canvas = document.getElementById('cosmos');
+        const ctx = canvas.getContext('2d');
+
+        let width, height, centerX, centerY;
+        let particles = [];
+
+        // 旋转控制
+        let rotationAngle = 0;
+        let rotationSpeed = 0.002; // 自动旋转速度 (弧度/帧)
+        let targetRotationSpeed = 0.002;
+        let isDragging = false;
+        let lastMouseX = 0;
+        let lastMouseY = 0;
+
+        // 鼠标位置
+        let mouse = { x: null, y: null };
+
+        // 缩放控制
+        let scale = 1;
+        let targetScale = 1;
+        const minScale = 0.3;
+        const maxScale = 3;
+
+        const particleCount = 800;
+
+        // 调整画布尺寸
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            centerX = width / 2;
+            centerY = height / 2;
+        }
+
+        // 粒子类
+        class Particle {
+            constructor() {
+                this.reset();
+            }
+
+            reset() {
+                // 使用极坐标系统，以中心为原点
+                const radius = Math.random() * Math.max(width, height) * 0.6;
+                const angle = Math.random() * Math.PI * 2;
+
+                this.baseAngle = angle;  // 原始角度
+                this.baseRadius = radius; // 原始半径
+                this.currentAngle = angle; // 当前角度
+                this.currentRadius = radius;
+
+                this.z = Math.random() * 2 + 0.5; // 深度
+                this.size = Math.random() * 2 + 0.5;
+                this.baseSize = this.size;
+
+                // 根据深度设置颜色和亮度
+                const brightness = 0.3 + this.z * 0.35;
+                const hue = Math.random() > 0.7 ? 220 + Math.random() * 40 : 0;
+                const sat = hue > 0 ? 30 : 0;
+
+                this.color = `hsla(${hue}, ${sat}%, ${brightness * 100}%, ${0.5 + this.z * 0.5})`;
+                this.twinkleSpeed = Math.random() * 0.02 + 0.005;
+                this.twinklePhase = Math.random() * Math.PI * 2;
+
+                // 缓慢漂移速度
+                this.vx = (Math.random() - 0.5) * 0.2;
+                this.vy = (Math.random() - 0.5) * 0.2;
+            }
+
+            update() {
+                // 闪烁效果
+                this.twinklePhase += this.twinkleSpeed;
+                const twinkle = 0.5 + Math.sin(this.twinklePhase) * 0.5;
+                this.size = this.baseSize * (0.5 + twinkle * 0.5);
+
+                // 移动 (在局部坐标系中)
+                this.currentAngle += this.vx * 0.01;
+                this.currentRadius += this.vy * 0.1;
+
+                // 边界处理
+                if (this.currentRadius < 0) this.currentRadius = Math.max(width, height) * 0.6;
+                if (this.currentRadius > Math.max(width, height) * 0.6) this.currentRadius = 0;
+
+                // 鼠标交互 - 粒子被推开
+                if (mouse.x !== null) {
+                    const dx = this.getX() - mouse.x;
+                    const dy = this.getY() - mouse.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    const maxDist = 150;
+
+                    if (dist < maxDist) {
+                        const force = (maxDist - dist) / maxDist;
+                        const pushAngle = Math.atan2(dy, dx);
+                        this.currentRadius += Math.cos(pushAngle - rotationAngle) * force * 3;
+                    }
+                }
+            }
+
+            // 获取旋转并缩放后的坐标
+            getX() {
+                return centerX + Math.cos(this.currentAngle + rotationAngle) * this.currentRadius * scale;
+            }
+
+            getY() {
+                return centerY + Math.sin(this.currentAngle + rotationAngle) * this.currentRadius * scale;
+            }
+
+            draw() {
+                const x = this.getX();
+                const y = this.getY();
+
+                // 根据深度计算大小
+                const depthSize = this.size * this.z;
+
+                // 发光效果
+                const gradient = ctx.createRadialGradient(
+                    x, y, 0,
+                    x, y, depthSize * 3
+                );
+
+                gradient.addColorStop(0, this.color);
+                gradient.addColorStop(0.4, this.color.replace(/[\d.]+\)$/, '0.3)'));
+                gradient.addColorStop(1, 'transparent');
+
+                ctx.beginPath();
+                ctx.fillStyle = gradient;
+                ctx.arc(x, y, depthSize * 3, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 核心亮点
+                ctx.beginPath();
+                ctx.fillStyle = `rgba(255, 255, 255, ${this.z * 0.8})`;
+                ctx.arc(x, y, depthSize * 0.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // 创建星云效果
+        class Nebula {
+            constructor() {
+                // 使用极坐标，以中心为原点
+                const radius = Math.random() * Math.min(width, height) * 0.3;
+                const angle = Math.random() * Math.PI * 2;
+                this.baseAngle = angle;
+                this.baseRadius = radius;
+                this.radius = Math.random() * 200 + 100;
+                this.color = Math.random() > 0.5 ?
+                    'rgba(100, 80, 180, 0.03)' :
+                    'rgba(80, 120, 160, 0.03)';
+                this.angle = angle;
+                this.speed = Math.random() * 0.0005 + 0.0002;
+            }
+
+            update() {
+                this.angle += this.speed;
+            }
+
+            draw() {
+                const x = centerX + Math.cos(this.baseAngle + rotationAngle * 0.5) * this.baseRadius * scale;
+                const y = centerY + Math.sin(this.baseAngle + rotationAngle * 0.5) * this.baseRadius * scale;
+                const scaledRadius = this.radius * scale;
+
+                const gradient = ctx.createRadialGradient(
+                    x, y, 0,
+                    x, y, scaledRadius
+                );
+                gradient.addColorStop(0, this.color);
+                gradient.addColorStop(1, 'transparent');
+
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.rotate(this.angle + rotationAngle * 0.5);
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, scaledRadius, scaledRadius * 0.6, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // 创建流星
+        class ShootingStar {
+            constructor() {
+                this.reset();
+                this.active = false;
+                this.timer = Math.random() * 300 + 100;
+            }
+
+            reset() {
+                this.x = Math.random() * width;
+                this.y = Math.random() * height * 0.5;
+                this.length = Math.random() * 100 + 50;
+                this.speed = Math.random() * 10 + 15;
+                this.angle = Math.PI / 4 + (Math.random() - 0.5) * 0.3;
+                this.opacity = 1;
+            }
+
+            update() {
+                if (!this.active) {
+                    this.timer--;
+                    if (this.timer <= 0) {
+                        this.active = true;
+                        this.reset();
+                    }
+                    return;
+                }
+
+                this.x += Math.cos(this.angle) * this.speed;
+                this.y += Math.sin(this.angle) * this.speed;
+                this.opacity -= 0.02;
+
+                if (this.opacity <= 0 || this.x > width || this.y > height) {
+                    this.active = false;
+                    this.timer = Math.random() * 300 + 100;
+                }
+            }
+
+            draw() {
+                if (!this.active) return;
+
+                const gradient = ctx.createLinearGradient(
+                    this.x, this.y,
+                    this.x - Math.cos(this.angle) * this.length,
+                    this.y - Math.sin(this.angle) * this.length
+                );
+                gradient.addColorStop(0, `rgba(255, 255, 255, ${this.opacity})`);
+                gradient.addColorStop(1, 'transparent');
+
+                ctx.beginPath();
+                ctx.strokeStyle = gradient;
+                ctx.lineWidth = 2;
+                ctx.moveTo(this.x, this.y);
+                ctx.lineTo(
+                    this.x - Math.cos(this.angle) * this.length,
+                    this.y - Math.sin(this.angle) * this.length
+                );
+                ctx.stroke();
+            }
+        }
+
+        let nebulae = [];
+        let shootingStars = [];
+
+        function init() {
+            resize();
+
+            // 创建粒子
+            particles = [];
+            for (let i = 0; i < particleCount; i++) {
+                particles.push(new Particle());
+            }
+
+            // 创建星云
+            nebulae = [];
+            for (let i = 0; i < 5; i++) {
+                nebulae.push(new Nebula());
+            }
+
+            // 创建流星
+            shootingStars = [];
+            for (let i = 0; i < 3; i++) {
+                shootingStars.push(new ShootingStar());
+            }
+        }
+
+        function animate() {
+            // 绘制深空背景
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, width, height);
+
+            // 每次完全重绘
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, width, height);
+
+            // 更新旋转角度
+            rotationAngle += rotationSpeed;
+
+            // 平滑过渡旋转速度
+            rotationSpeed += (targetRotationSpeed - rotationSpeed) * 0.1;
+
+            // 平滑过渡缩放
+            scale += (targetScale - scale) * 0.1;
+
+            // 绘制星云背景
+            nebulae.forEach(nebula => {
+                nebula.update();
+                nebula.draw();
+            });
+
+            // 绘制流星
+            shootingStars.forEach(star => {
+                star.update();
+                star.draw();
+            });
+
+            // 绘制粒子
+            particles.forEach(particle => {
+                particle.update();
+                particle.draw();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        // 事件监听
+        window.addEventListener('resize', () => {
+            resize();
+            init();
+        });
+
+        // 鼠标按下开始拖动
+        window.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+            // 停止自动旋转，使用手动旋转
+            targetRotationSpeed = 0;
+        });
+
+        // 鼠标移动
+        window.addEventListener('mousemove', (e) => {
+            mouse.x = e.clientX;
+            mouse.y = e.clientY;
+
+            if (isDragging) {
+                const deltaX = e.clientX - lastMouseX;
+                const deltaY = e.clientY - lastMouseY;
+
+                // 根据鼠标移动方向计算旋转速度
+                // 水平移动决定顺时针/逆时针
+                // 垂直移动影响旋转速度
+                const dragSpeed = Math.sqrt(deltaX * deltaX + deltaY * deltaY) * 0.0005;
+
+                // 水平移动主导方向
+                if (Math.abs(deltaX) > Math.abs(deltaY)) {
+                    rotationSpeed = deltaX * 0.001;
+                } else {
+                    rotationSpeed = deltaY * 0.001;
+                }
+
+                // 限制最大速度
+                rotationSpeed = Math.max(-0.05, Math.min(0.05, rotationSpeed));
+
+                lastMouseX = e.clientX;
+                lastMouseY = e.clientY;
+            }
+        });
+
+        // 鼠标释放停止拖动，恢复自动旋转
+        window.addEventListener('mouseup', () => {
+            isDragging = false;
+            // 恢复自动顺时针旋转
+            targetRotationSpeed = 0.002;
+        });
+
+        // 鼠标离开窗口
+        window.addEventListener('mouseout', () => {
+            mouse.x = null;
+            mouse.y = null;
+            if (isDragging) {
+                isDragging = false;
+                targetRotationSpeed = 0.002;
+            }
+        });
+
+        // 鼠标滚轮缩放
+        window.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const delta = e.deltaY > 0 ? -0.1 : 0.1;
+            targetScale = Math.max(minScale, Math.min(maxScale, targetScale + delta));
+        }, { passive: false });
+
+        // 触摸支持
+        window.addEventListener('touchstart', (e) => {
+            isDragging = true;
+            lastMouseX = e.touches[0].clientX;
+            lastMouseY = e.touches[0].clientY;
+            targetRotationSpeed = 0;
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            mouse.x = e.touches[0].clientX;
+            mouse.y = e.touches[0].clientY;
+
+            if (isDragging) {
+                const deltaX = e.touches[0].clientX - lastMouseX;
+                const deltaY = e.touches[0].clientY - lastMouseY;
+
+                if (Math.abs(deltaX) > Math.abs(deltaY)) {
+                    rotationSpeed = deltaX * 0.001;
+                } else {
+                    rotationSpeed = deltaY * 0.001;
+                }
+
+                rotationSpeed = Math.max(-0.05, Math.min(0.05, rotationSpeed));
+
+                lastMouseX = e.touches[0].clientX;
+                lastMouseY = e.touches[0].clientY;
+            }
+        });
+
+        window.addEventListener('touchend', () => {
+            mouse.x = null;
+            mouse.y = null;
+            isDragging = false;
+            targetRotationSpeed = 0.002;
+        });
+
+        // 启动
+        init();
+        animate();
+    </script>
+</body>
+</html>
